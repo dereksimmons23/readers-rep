@@ -1,6 +1,6 @@
 // The text line: keywords first (deterministic, no model), then grounded answers.
 import { config } from "./config.js";
-import { MESSAGES, langFromKeyword, guessLang, langName, isKnownLang } from "./lang.js";
+import { LANGS, MESSAGES, langFromKeyword, guessLang, langName, isKnownLang } from "./lang.js";
 import { activeFacts, defang, formatPack, loadFacts, todayIn } from "./pack.js";
 import { systemPrompt, parseReply, scrub } from "./prompt.js";
 import { allowModelCall, busyText } from "./guard.js";
@@ -99,6 +99,11 @@ export async function fixed(env, cfg, lang, key) {
   if (built) return fill(built);
   const english = fill(MESSAGES.en[key] || "");
   if (lang === "en" || !isKnownLang(lang) || !env.ANTHROPIC_API_KEY) return english;
+  // Machine translation only for our languages plus the operator's allowlist,
+  // and only inside the daily model budget; otherwise the English text goes out.
+  if (!LANGS[lang] && !(cfg.translateLangs || []).includes(lang)) return english;
+  const gate = await allowModelCall(env, null, todayIn(cfg.timezone));
+  if (!gate.ok) return english;
   const raw = await callModel(
     env, cfg,
     `Translate this SMS from a civic information service into ${langName(lang)}. Plain words, same meaning, keep keywords in capital letters (STOP, JOIN, FORGET, HELP) and the service name exactly as written. Output only the translation.`,

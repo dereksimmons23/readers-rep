@@ -67,3 +67,31 @@ export async function guardStatus(env, today) {
   if (env.NOTICE_CTX) { try { used = Number(await env.NOTICE_CTX.get(`guard:day:${today}`)) || 0; } catch { /* ignore */ } }
   return { killed: await isKilled(env), used, daily, conv, hasKv: !!env.NOTICE_CTX, envKill: ["1", "on", "true", "yes"].includes(String(env.KILL_SWITCH || "").toLowerCase()) };
 }
+
+// /try gets its own budget, separate from the text line: a per-visitor daily
+// cap (TRY_DAILY_CAP) and a /try-only daily ceiling (TRY_DAILY_CEILING), so web
+// visitors can never use up the SMS budget. Same kill switch.
+export const DEFAULT_TRY_CAP = 15;
+export const DEFAULT_TRY_CEILING = 200;
+
+export async function allowTryCall(env, visitorKey, today) {
+  if (await isKilled(env)) return { ok: false, reason: "killed" };
+  const kv = env.NOTICE_CTX;
+  if (!kv) return { ok: true };
+  const cap = num(env.TRY_DAILY_CAP, DEFAULT_TRY_CAP);
+  const ceiling = num(env.TRY_DAILY_CEILING, DEFAULT_TRY_CEILING);
+  try {
+    const dayKey = `guard:tryday:${today}`;
+    const dayCount = Number(await kv.get(dayKey)) || 0;
+    if (dayCount >= ceiling) return { ok: false, reason: "daily" };
+    let convCount = 0;
+    const cKey = visitorKey ? `guard:tryconv:${visitorKey.replace(/^ctx:/, "")}:${today}` : null;
+    if (cKey) {
+      convCount = Number(await kv.get(cKey)) || 0;
+      if (convCount >= cap) return { ok: false, reason: "conversation" };
+    }
+    await kv.put(dayKey, String(dayCount + 1), { expirationTtl: 172800 });
+    if (cKey) await kv.put(cKey, String(convCount + 1), { expirationTtl: 172800 });
+  } catch { /* fail open, like the text line */ }
+  return { ok: true };
+}

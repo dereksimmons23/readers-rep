@@ -10,6 +10,8 @@ crons = ["17 9 * * *"]
 # settings file). Only operational limits go here. Values are quoted strings.
 [vars]
 RETENTION_DAYS = "90"
+# Extra language codes (beyond the built-in ones) allowed for machine translation, comma-separated.
+TRANSLATE_LANGS = ""
 
 # README step 3 creates these and prints the ids to paste here.
 [[d1_databases]]

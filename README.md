@@ -97,6 +97,8 @@ DAILY_MODEL_CALLS = "1000"   # answers per day across the whole line
 KILL_SWITCH = "on"           # pauses AI answers; keywords still work
 TRY_ENABLED = "on"           # turns on the /try web chat (off by default)
 TRY_DAILY_CAP = "15"         # answers per visitor per day on /try
+TRY_DAILY_CEILING = "200"    # answers per day across all of /try (separate from DAILY_MODEL_CALLS)
+TRANSLATE_LANGS = ""         # extra language codes allowed for machine translation (e.g. "om,ti")
 SUGGEST_FEEDS = "off"        # stops the daily suggested-facts pull
 ```
 
@@ -117,7 +119,7 @@ When a guard trips, the person gets a short English message (built in, no model 
 A web chat on the same engine, so a newsroom can test answers with no phone number. It is **off by default**: set `TRY_ENABLED = "on"` in `[vars]` and deploy. Then open `https://<your address>/try`.
 
 - Nothing is stored on the server. The conversation lives in the page and is sent back with each question.
-- It uses the same guards as the text line: the kill switch and the daily ceiling, plus its own per-visitor daily cap (`TRY_DAILY_CAP`, default 15 answers), counted under a one-way code of the visitor's IP address (the address is never stored). Without `CTX_SALT` or KV the per-visitor cap can't count.
+- It uses the same guards as the text line: the kill switch and the daily ceiling, plus its own budget, separate from the text line's: a per-visitor daily cap (`TRY_DAILY_CAP`, default 15 answers) and a /try-only daily ceiling (`TRY_DAILY_CEILING`, default 200). Visitors are counted under a one-way code of the IP address (IPv6 grouped by /64; the address is never stored). Without `CTX_SALT`, /try refuses to answer.
 - It only accepts requests from its own page (same origin), up to 500 characters a question.
 - Questions asked here are not added to the desk's unanswered list, so demos don't crowd out real requests.
 

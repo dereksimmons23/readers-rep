@@ -18,5 +18,7 @@ export function config(env = {}) {
     region: env.REGION || SETTINGS.region,
     model: env.MODEL || SETTINGS.model,
     timezone: env.TIMEZONE || SETTINGS.timezone,
+    // Extra language codes (beyond the built-in ones) the operator allows for machine translation.
+    translateLangs: String(env.TRANSLATE_LANGS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean),
   };
 }

@@ -5,23 +5,44 @@
 // ceiling) and a per-visitor daily cap kept under a one-way code of the IP.
 import { config } from "./config.js";
 import { groundedAnswer, fixed } from "./sms.js";
-import { allowModelCall, busyText } from "./guard.js";
+import { allowTryCall, busyText } from "./guard.js";
 import { todayIn } from "./pack.js";
 import { isKnownLang, guessLang } from "./lang.js";
 import { scrub } from "./prompt.js";
 import { esc } from "./desk.js";
 
 export const TRY_MAX_CHARS = 500;
-export const TRY_DEFAULT_CAP = 15; // answers per visitor per day on the demo page
 
 export const tryEnabled = (env) => ["1", "on", "true", "yes"].includes(String(env.TRY_ENABLED || "").toLowerCase());
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 
+// IPv6 visitors are grouped by their /64 (one household or device gets a whole
+// /64, so per-address counting is trivial to dodge); IPv4 stays as is.
+export function groupIp(ip) {
+  if (!ip.includes(":")) return ip;
+  let a = ip.split("%")[0].toLowerCase();
+  const v4 = a.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/); // ::ffff:1.2.3.4
+  if (v4) {
+    const o = v4[2].split(".").map(Number);
+    if (o.some((n) => n > 255)) return "";
+    a = v4[1] + ((o[0] << 8) | o[1]).toString(16) + ":" + ((o[2] << 8) | o[3]).toString(16);
+  }
+  const halves = a.split("::");
+  if (halves.length > 2) return "";
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  if (fill < 0 || (halves.length === 1 && head.length !== 8)) return "";
+  const groups = [...head, ...Array(fill).fill("0"), ...tail];
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return "";
+  return groups.slice(0, 4).map((g) => g.padStart(4, "0")).join(":") + "::/64";
+}
+
 // One-way visitor key from the IP: the address itself is never stored.
 export async function visitorKey(env, request) {
-  const ip = request.headers.get("CF-Connecting-IP") || "";
+  const ip = groupIp(request.headers.get("CF-Connecting-IP") || "");
   if (!env.CTX_SALT || !ip) return null;
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.CTX_SALT + "try:" + ip));
   return "ctx:try" + [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -58,8 +79,10 @@ async function tryAsk(request, env) {
     .map((h) => ({ q: h.q.slice(0, 300), a: h.a.slice(0, 470) }));
 
   const cfg = config(env);
-  const capEnv = { ...env, CONV_DAILY_CAP: env.TRY_DAILY_CAP ?? String(TRY_DEFAULT_CAP) };
-  const gate = await allowModelCall(capEnv, await visitorKey(env, request), todayIn(cfg.timezone));
+  // Fail closed: without CTX_SALT there is no visitor key, so no per-visitor cap.
+  const vkey = await visitorKey(env, request);
+  if (!env.CTX_SALT || !vkey) return json({ text: busyText(cfg.name), unknown: false, blocked: "unavailable" });
+  const gate = await allowTryCall(env, vkey, todayIn(cfg.timezone));
   if (!gate.ok) return json({ text: busyText(cfg.name), unknown: false, blocked: gate.reason });
 
   const answer = await groundedAnswer(env, cfg, message, history);

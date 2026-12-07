@@ -67,7 +67,7 @@ await test("a fact needs a source link and sane dates", () => {
 const TOKEN = "test-token";
 const kv = new Map();
 const env = {
-  TWILIO_AUTH_TOKEN: TOKEN, CTX_SALT: "salt", ANTHROPIC_API_KEY: "k", SERVICE_NAME: "Notice Minnesota",
+  TWILIO_AUTH_TOKEN: TOKEN, CTX_SALT: "salt", ANTHROPIC_API_KEY: "k", SERVICE_NAME: "Notice Minnesota", TRANSLATE_LANGS: "om",
   NOTICE_CTX: {
     get: async (k, t) => (kv.has(k) ? (t === "json" ? JSON.parse(kv.get(k)) : kv.get(k)) : null),
     put: async (k, v) => { kv.set(k, v); }, delete: async (k) => { kv.delete(k); },
@@ -489,7 +489,7 @@ await test("try: per-visitor cap, kill switch and daily ceiling stop the model; 
   assert.equal(lastRequest, null);
   assert.equal((await (await tryAsk(e, { message: "three" }, { ip: "203.0.113.8" })).json()).blocked, undefined);
   assert.equal((await (await tryAsk(tryEnv({ KILL_SWITCH: "on" }), { message: "x" })).json()).blocked, "killed");
-  assert.equal((await (await tryAsk(tryEnv({ DAILY_MODEL_CALLS: "0" }), { message: "x" })).json()).blocked, "daily");
+  assert.equal((await (await tryAsk(tryEnv({ TRY_DAILY_CEILING: "0" }), { message: "x" })).json()).blocked, "daily");
 });
 await test("try: the visitor's IP never reaches storage", async () => {
   const e = tryEnv();
@@ -497,6 +497,58 @@ await test("try: the visitor's IP never reaches storage", async () => {
   await tryAsk(e, { message: "hi" }, { ip: "203.0.113.99" });
   assert.ok(e.NOTICE_CTX.m.size > 0);
   for (const [k, v] of e.NOTICE_CTX.m) assert.ok(!k.includes("203.0.113") && !String(v).includes("203.0.113"));
+});
+
+await test("try: has its own daily ceiling, independent of the SMS cap and ceiling", async () => {
+  modelReply = "[en] Hello.";
+  // SMS ceiling at 0 does not stop /try
+  assert.equal((await (await tryAsk(tryEnv({ DAILY_MODEL_CALLS: "0", CONV_DAILY_CAP: "0" }), { message: "x" })).json()).blocked, undefined);
+  // /try ceiling stops web visitors but leaves the SMS counter untouched
+  const e = tryEnv({ TRY_DAILY_CEILING: "2" });
+  await tryAsk(e, { message: "a" }, { ip: "203.0.113.1" });
+  await tryAsk(e, { message: "b" }, { ip: "203.0.113.2" });
+  assert.equal((await (await tryAsk(e, { message: "c" }, { ip: "203.0.113.3" })).json()).blocked, "daily");
+  assert.ok([...e.NOTICE_CTX.m.keys()].some((k) => k.startsWith("guard:tryday:")));
+  assert.ok(![...e.NOTICE_CTX.m.keys()].some((k) => k.startsWith("guard:day:")), "SMS daily counter untouched");
+});
+await test("try: IPv6 visitors are grouped by /64", async () => {
+  const { groupIp } = await import("../src/try.js");
+  assert.equal(groupIp("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), groupIp("2001:db8:1:2::1"));
+  assert.notEqual(groupIp("2001:db8:1:2::1"), groupIp("2001:db8:1:3::1"));
+  assert.equal(groupIp("203.0.113.7"), "203.0.113.7");
+  const e = tryEnv({ TRY_DAILY_CAP: "1" });
+  modelReply = "[en] Hello.";
+  assert.equal((await (await tryAsk(e, { message: "one" }, { ip: "2001:db8:1:2::1" })).json()).blocked, undefined);
+  assert.equal((await (await tryAsk(e, { message: "two" }, { ip: "2001:db8:1:2:ffff::9" })).json()).blocked, "conversation");
+  assert.equal((await (await tryAsk(e, { message: "three" }, { ip: "2001:db8:1:9::1" })).json()).blocked, undefined);
+});
+await test("try: missing CTX_SALT refuses, with no model call", async () => {
+  const e = tryEnv(); delete e.CTX_SALT;
+  lastRequest = null;
+  const j = await (await tryAsk(e, { message: "hi" })).json();
+  assert.equal(j.blocked, "unavailable");
+  assert.equal(lastRequest, null);
+});
+await test("translation: refused over budget returns English; disallowed language is not translated", async () => {
+  const { fixed } = await import("../src/sms.js");
+  const { MESSAGES, LANGS } = await import("../src/lang.js");
+  const cfg = { name: "N", region: "R", timezone: "America/Chicago", translateLangs: [] };
+  const base = { ANTHROPIC_API_KEY: "k", NOTICE_CTX: freshKv() };
+  const key = "fallback";
+  assert.ok(!MESSAGES.de && !LANGS.de, "de is outside the built-in languages");
+  const english = MESSAGES.en[key].replaceAll("{name}", "N").replaceAll("{region}", "R");
+  // not in LANGS, not allowlisted: no model call
+  lastRequest = null; modelReply = "Hallo";
+  assert.equal(await fixed(base, cfg, "de", key), english);
+  assert.equal(lastRequest, null);
+  // allowlisted: translates
+  assert.equal(await fixed(base, { ...cfg, translateLangs: ["de"] }, "de", key), "Hallo");
+  assert.ok(lastRequest);
+  // allowlisted but over the daily budget: English, no call
+  lastRequest = null;
+  assert.equal(await fixed({ ...base, DAILY_MODEL_CALLS: "0" }, { ...cfg, translateLangs: ["de"] }, "de", key), english);
+  assert.equal(lastRequest, null);
+  assert.equal(await fixed({ ...base, KILL_SWITCH: "on" }, { ...cfg, translateLangs: ["de"] }, "de", key), english);
 });
 
 // ---------- suggested facts ----------
