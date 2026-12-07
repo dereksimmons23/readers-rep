@@ -1,0 +1,25 @@
+name = "readers-rep"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# Daily cleanup: erases question text older than RETENTION_DAYS.
+[triggers]
+crons = ["17 9 * * *"]
+
+# Place, newsroom and model settings live in readers-rep.config.js (the one
+# settings file). Only operational limits go here. Values are quoted strings.
+[vars]
+RETENTION_DAYS = "90"
+
+# README step 3 creates these and prints the ids to paste here.
+[[d1_databases]]
+binding = "DB"
+database_name = "readers-rep"
+database_id = "REPLACE_WITH_D1_ID"
+
+[[kv_namespaces]]
+binding = "NOTICE_CTX"
+id = "REPLACE_WITH_KV_ID"
+
+# Secrets: set with `npx wrangler secret put NAME`, never in this file.
+# See .env.example for the full list and what each one is.

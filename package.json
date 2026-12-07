@@ -1,0 +1,15 @@
+{
+  "name": "readers-rep",
+  "version": "2.0.0",
+  "private": false,
+  "type": "module",
+  "description": "Readers Rep: an open kit for a newsroom's text line that answers only from editor-entered, sourced facts. No stored phone numbers.",
+  "scripts": {
+    "test": "node test/run.mjs",
+    "dev": "npx wrangler@4 dev",
+    "deploy": "npx wrangler@4 deploy",
+    "db:init": "npx wrangler@4 d1 execute readers-rep --remote --file=schema.sql",
+    "db:seed": "npx wrangler@4 d1 execute readers-rep --remote --file=content/seed.sql"
+  },
+  "license": "Apache-2.0"
+}
